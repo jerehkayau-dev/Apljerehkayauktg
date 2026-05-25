@@ -28,6 +28,12 @@ import {
   Unlock,
   Cloud
 } from 'lucide-react';
+import { 
+  exportToGoogleSheet, 
+  importFromGoogleSheet, 
+  exportToGoogleDoc, 
+  listFilesFromDrive 
+} from '../utils/driveService';
 
 interface AdminFormProps {
   members: FamilyMember[];
@@ -43,6 +49,7 @@ interface AdminFormProps {
 
   // Google Drive integration
   driveUser?: any;
+  driveToken?: string | null;
   driveFile?: { id: string; name: string; modifiedTime: string } | null;
   isDriveLoading?: boolean;
   driveMessage?: { text: string; type: 'success' | 'error' | 'info' } | null;
@@ -66,6 +73,7 @@ export default function AdminForm({
 
   // Google Drive
   driveUser = null,
+  driveToken = null,
   driveFile = null,
   isDriveLoading = false,
   driveMessage = null,
@@ -98,6 +106,119 @@ export default function AdminForm({
   const [newAdminPasswordInput, setNewAdminPasswordInput] = useState('');
   const [securityPanelError, setSecurityPanelError] = useState('');
   const [securityPanelSuccess, setSecurityPanelSuccess] = useState('');
+
+  // Google Sheets & Docs Integration States
+  const [sheetTitle, setSheetTitle] = useState('Silsilah Jereh - Tabel Keturunan');
+  const [docTitle, setDocTitle] = useState('Silsilah Utus Itah Hapahari - Narasi Sejarah');
+  const [isWorkspaceLoading, setIsWorkspaceLoading] = useState(false);
+  const [workspaceError, setWorkspaceError] = useState('');
+  const [workspaceSuccess, setWorkspaceSuccess] = useState('');
+  const [createdSheetUrl, setCreatedSheetUrl] = useState('');
+  const [createdDocUrl, setCreatedDocUrl] = useState('');
+  const [driveFilesList, setDriveFilesList] = useState<{ id: string; name: string; mimeType: string; modifiedTime: string }[]>([]);
+  const [selectedSpreadsheetId, setSelectedSpreadsheetId] = useState('');
+  const [manualSpreadsheetInput, setManualSpreadsheetInput] = useState('');
+
+  // Auto-refresh lists on load or token change
+  useEffect(() => {
+    if (driveToken) {
+      handleRefreshDriveFiles();
+    } else {
+      setDriveFilesList([]);
+    }
+  }, [driveToken]);
+
+  const handleRefreshDriveFiles = async () => {
+    if (!driveToken) return;
+    try {
+      const files = await listFilesFromDrive(driveToken, 'all');
+      setDriveFilesList(files);
+    } catch (e) {
+      console.error('Error listing user drive files:', e);
+    }
+  };
+
+  const regexExtractSpreadsheetId = (input: string): string => {
+    const trimmed = input.trim();
+    const match = trimmed.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+    return match ? match[1] : trimmed;
+  };
+
+  const handleCreateGoogleSheetAction = async () => {
+    if (!driveToken) {
+      setWorkspaceError('Harap hubungkan Google Drive Anda di panel atas terlebih dahulu.');
+      return;
+    }
+    setIsWorkspaceLoading(true);
+    setWorkspaceError('');
+    setWorkspaceSuccess('');
+    try {
+      const res = await exportToGoogleSheet(driveToken, members, sheetTitle);
+      setCreatedSheetUrl(res.url);
+      setWorkspaceSuccess(`Sukses membuat Spreadsheet baru! Silakan klik tautan di bawah untuk membukanya.`);
+      handleRefreshDriveFiles();
+    } catch (err: any) {
+      setWorkspaceError(err.message || 'Gagal mengekspor data ke Google Sheets.');
+    } finally {
+      setIsWorkspaceLoading(false);
+    }
+  };
+
+  const handleImportGoogleSheetAction = async () => {
+    if (!driveToken) {
+      setWorkspaceError('Harap hubungkan Google Drive Anda terlebih dahulu.');
+      return;
+    }
+    
+    const targetId = selectedSpreadsheetId || regexExtractSpreadsheetId(manualSpreadsheetInput);
+    if (!targetId) {
+      setWorkspaceError('Silakan pilih berkas dari Google Drive Anda atau masukkan tautan Google Sheets secara manual.');
+      return;
+    }
+
+    const confirmed = window.confirm(
+      'Apakah Anda yakin ingin mengimpor dari spreadsheet ini? Seluruh data keluarga lokal Anda saat ini akan DIGANTIKAN oleh data baru dari spreadsheet tersebut.'
+    );
+    if (!confirmed) return;
+
+    setIsWorkspaceLoading(true);
+    setWorkspaceError('');
+    setWorkspaceSuccess('');
+    try {
+      const importedData = await importFromGoogleSheet(driveToken, targetId);
+      if (importedData && importedData.length > 0) {
+        onImportData(importedData);
+        setWorkspaceSuccess(`Impor Selesai! Berhasil memuat ${importedData.length} anggota keluarga dari Google Sheets.`);
+        setManualSpreadsheetInput('');
+      } else {
+        throw new Error('Spreadsheet tidak berisi baris data yang valid.');
+      }
+    } catch (err: any) {
+      setWorkspaceError(err.message || 'Gagal mengimpor silsilah dari Google Sheets.');
+    } finally {
+      setIsWorkspaceLoading(false);
+    }
+  };
+
+  const handleCreateGoogleDocAction = async () => {
+    if (!driveToken) {
+      setWorkspaceError('Harap hubungkan Google Drive Anda terlebih dahulu.');
+      return;
+    }
+    setIsWorkspaceLoading(true);
+    setWorkspaceError('');
+    setWorkspaceSuccess('');
+    try {
+      const res = await exportToGoogleDoc(driveToken, members, docTitle);
+      setCreatedDocUrl(res.url);
+      setWorkspaceSuccess(`Sukses mencetak Narasi Keluarga! Tautan Google Docs siap dibaca & dicetak.`);
+      handleRefreshDriveFiles();
+    } catch (err: any) {
+      setWorkspaceError(err.message || 'Gagal mengekspor narasi ke Google Docs.');
+    } finally {
+      setIsWorkspaceLoading(false);
+    }
+  };
 
   // PDF Export States & Handlers
   const [isExporting, setIsExporting] = useState(false);
@@ -967,6 +1088,224 @@ export default function AdminForm({
               <span className="font-bold font-sans">Terakhir Diperbarui: </span>
               <span>{new Date(driveFile.modifiedTime).toLocaleString('id-ID')}</span>
             </div>
+          </div>
+        )}
+
+        {/* GOOGLE WORKSPACE EXPANDED FEATURES (SHEETS & DOCS) */}
+        {driveUser ? (
+          <div className="pt-4 border-t border-amber-100 space-y-4">
+            <h5 className="font-serif font-bold text-xs text-stone-850 tracking-wide uppercase flex items-center gap-1.5">
+              <span>📂</span> Fitur Tambahan Google Workspace
+            </h5>
+            
+            {/* Local feedback message block */}
+            {(workspaceSuccess || workspaceError || isWorkspaceLoading) && (
+              <div className="space-y-2">
+                {isWorkspaceLoading && (
+                  <div className="p-3 bg-amber-50 border border-amber-200 text-amber-900 rounded-xl text-xs flex items-center gap-2">
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-amber-600" />
+                    <span>Menghubungi server Google Cloud Workspace... Harap tunggu beberapa saat.</span>
+                  </div>
+                )}
+                {workspaceSuccess && (
+                  <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-semibold flex items-center gap-2">
+                    <span>✅</span>
+                    <span>{workspaceSuccess}</span>
+                  </div>
+                )}
+                {workspaceError && (
+                  <div className="p-3 bg-rose-50 border border-rose-100 text-rose-800 rounded-xl text-xs font-semibold flex items-center gap-2">
+                    <span>⚠️</span>
+                    <span>{workspaceError}</span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {/* GOOGLE SHEETS CARD */}
+              <div className="bg-stone-100/50 border border-stone-200 rounded-xl p-4 flex flex-col justify-between space-y-3">
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-2">
+                    <div className="p-1 px-1.5 bg-emerald-100 text-emerald-800 rounded text-[10px] font-bold">SHEETS</div>
+                    <h6 className="font-serif font-bold text-xs text-stone-800 leading-tight">
+                      Silsilah Interaktif (Google Sheets)
+                    </h6>
+                  </div>
+                  <p className="text-[10px] text-stone-500 leading-relaxed">
+                    Ubah data silsilah menjadi baris tabel Google Sheets untuk dianalisis, dicetak, atau diimpor kembali ke aplikasi ini secara instan.
+                  </p>
+                </div>
+
+                <div className="space-y-2">
+                  {/* Export action */}
+                  <div className="space-y-1">
+                    <label className="text-[9px] font-bold text-stone-500 uppercase tracking-wider block">
+                      Nama File Spreadsheet baru
+                    </label>
+                    <div className="flex gap-1.5">
+                      <input 
+                        type="text" 
+                        value={sheetTitle}
+                        onChange={(e) => setSheetTitle(e.target.value)}
+                        placeholder="Nama spreadsheet..."
+                        className="flex-1 bg-white border border-stone-200 rounded-lg px-2.5 py-1 text-xs text-stone-800 outline-none focus:border-emerald-500"
+                      />
+                      <button
+                        onClick={handleCreateGoogleSheetAction}
+                        disabled={isWorkspaceLoading}
+                        className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs px-2.5 py-1 rounded-lg transition-colors flex items-center gap-1 shrink-0"
+                        title="Ekspor silsilah silsilah_jereh saat ini ke Google Sheets"
+                      >
+                        <Upload className="w-3 h-3" />
+                        Ekspor
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Created sheet link */}
+                  {createdSheetUrl && (
+                    <a 
+                      href={createdSheetUrl} 
+                      target="_blank" 
+                      rel="noopener noreferrer"
+                      className="w-full flex items-center justify-center gap-1.5 p-1.5 px-3 bg-emerald-100 hover:bg-emerald-200 border border-emerald-300 text-emerald-800 rounded-lg text-xs font-bold transition-all"
+                    >
+                      <span>Buka di Google Sheets ↗</span>
+                    </a>
+                  )}
+
+                  {/* Import action */}
+                  <div className="border-t border-stone-200 pt-3 space-y-2">
+                    <label className="text-[9px] font-bold text-stone-500 uppercase tracking-wider block">
+                      Unduh & Impor dari Google Sheets
+                    </label>
+
+                    {/* Choice A: Drive File Selection (Our custom Picker) */}
+                    {driveFilesList.filter(f => f.mimeType === 'application/vnd.google-apps.spreadsheet').length > 0 ? (
+                      <div className="space-y-1">
+                        <span className="text-[9px] font-semibold text-stone-400 block">PILIH SPREADSHEET DI DRIVE ANDA:</span>
+                        <div className="flex gap-1.5">
+                          <select
+                            value={selectedSpreadsheetId}
+                            onChange={(e) => {
+                              setSelectedSpreadsheetId(e.target.value);
+                              if (e.target.value) setManualSpreadsheetInput('');
+                            }}
+                            className="flex-1 bg-white border border-stone-200 rounded-lg px-2 py-1 text-xs text-stone-800 outline-none"
+                          >
+                            <option value="">-- Pilih Spreadsheet --</option>
+                            {driveFilesList
+                              .filter(f => f.mimeType === 'application/vnd.google-apps.spreadsheet')
+                              .map(f => (
+                                <option key={f.id} value={f.id}>
+                                  {f.name} ({new Date(f.modifiedTime).toLocaleDateString('id-ID')})
+                                </option>
+                              ))
+                            }
+                          </select>
+                          <button
+                            onClick={handleImportGoogleSheetAction}
+                            disabled={isWorkspaceLoading || !selectedSpreadsheetId}
+                            className="bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white font-semibold text-xs px-2.5 py-1 rounded-lg transition-colors shrink-0"
+                          >
+                            Impor Terpilih
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="text-[10px] text-stone-500 bg-amber-50 border border-amber-100 p-2.5 rounded-lg leading-tight">
+                        💡 Belum menemukan berkas Google Sheets silsilah di Drive Anda. Ekspor data silsilah di atas terlebih dahulu untuk membuat file baru secara otomatis.
+                      </div>
+                    )}
+
+                    {/* Choice B: Manual Spreadsheet Link input */}
+                    <div className="space-y-1 pt-1">
+                      <span className="text-[9px] font-semibold text-stone-400 block">ATAU TEMPEL LINK GOOGLE SHEET LANGSUNG:</span>
+                      <div className="flex gap-1.5">
+                        <input 
+                          type="text" 
+                          value={manualSpreadsheetInput}
+                          onChange={(e) => {
+                            setManualSpreadsheetInput(e.target.value);
+                            if (e.target.value) setSelectedSpreadsheetId('');
+                          }}
+                          placeholder="https://docs.google.com/spreadsheets/d/..."
+                          className="flex-1 bg-white border border-stone-200 rounded-lg px-2.5 py-1 text-xs text-stone-800 outline-none focus:border-amber-500"
+                        />
+                        <button
+                          onClick={handleImportGoogleSheetAction}
+                          disabled={isWorkspaceLoading || !manualSpreadsheetInput.trim()}
+                          className="bg-stone-800 hover:bg-stone-900 disabled:opacity-50 text-white font-semibold text-xs px-2.5 py-1 rounded-lg transition-colors shrink-0"
+                        >
+                          Impor Link
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* GOOGLE DOCS CARD */}
+              <div className="bg-stone-100/50 border border-stone-200 rounded-xl p-4 flex flex-col justify-between space-y-3">
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-2">
+                    <div className="p-1 px-1.5 bg-blue-100 text-blue-800 rounded text-[10px] font-bold">DOCS</div>
+                    <h6 className="font-serif font-bold text-xs text-stone-800 leading-tight">
+                      Narasi & Biografi Silsilah (Google Docs)
+                    </h6>
+                  </div>
+                  <p className="text-[10px] text-stone-500 leading-relaxed">
+                    Hasikan narasi silsilah komprehensif, daftar biografi lengkap anggota keluarga, rincian hubungan generasi, serta rekap statistik kependudukan dalam format editorial siap cetak.
+                  </p>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="space-y-1">
+                    <label className="text-[9px] font-bold text-stone-500 uppercase tracking-wider block">
+                      Nama Dokumen Google Docs baru
+                    </label>
+                    <div className="flex gap-1.5">
+                      <input 
+                        type="text" 
+                        value={docTitle}
+                        onChange={(e) => setDocTitle(e.target.value)}
+                        placeholder="Nama dokumen Google Docs..."
+                        className="flex-1 bg-white border border-stone-200 rounded-lg px-2.5 py-1 text-xs text-stone-800 outline-none focus:border-blue-500"
+                      />
+                      <button
+                        onClick={handleCreateGoogleDocAction}
+                        disabled={isWorkspaceLoading}
+                        className="bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs px-2.5 py-1 rounded-lg transition-colors flex items-center gap-1 shrink-0"
+                        title="Tulis buku biografi silsilah Anda ke Google Docs"
+                      >
+                        <Upload className="w-3 h-3" />
+                        Cetak Doc
+                      </button>
+                    </div>
+                  </div>
+
+                  {createdDocUrl && (
+                    <a 
+                      href={createdDocUrl} 
+                      target="_blank" 
+                      rel="noopener noreferrer"
+                      className="w-full flex items-center justify-center gap-1.5 p-1.5 px-3 bg-blue-100 hover:bg-blue-200 border border-blue-300 text-blue-800 rounded-lg text-xs font-bold transition-all"
+                    >
+                      <span>Buka di Google Docs ↗</span>
+                    </a>
+                  )}
+
+                  <div className="border-t border-stone-200 pt-3 text-[10px] text-stone-500 leading-relaxed">
+                    💡 Dokumen Google Docs akan terformat secara rapi dengan judul utama, ringkasan bagan kependudukan silsilah, riwayat hidup masing-masing tokoh, struktur keturunan, serta catatan legasi lengkap.
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="p-3 bg-stone-50 border border-stone-200 rounded-xl text-center text-stone-500 text-[10px] italic">
+            💡 Setelah masuk menggunakan Google Drive di atas, Anda dapat mengakses integrasi Google Sheets dan Google Docs secara otomatis untuk mengimpor, mengekspor, dan mencetak dokumen silsilah.
           </div>
         )}
       </div>

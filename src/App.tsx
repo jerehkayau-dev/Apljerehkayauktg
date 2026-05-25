@@ -762,6 +762,7 @@ export default function App() {
             
             // Google Drive integration
             driveUser={driveUser}
+            driveToken={driveToken}
             driveFile={driveFile}
             isDriveLoading={isDriveLoading}
             driveMessage={driveMessage}
