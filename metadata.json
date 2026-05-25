@@ -1,0 +1,6 @@
+{
+  "name": "Silsilah Keluarga",
+  "description": "Aplikasi web interaktif untuk mendokumentasikan, melacak, dan memvisualisasikan silsilah atau pohon keluarga besar.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
